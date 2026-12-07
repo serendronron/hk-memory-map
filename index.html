@@ -149,7 +149,7 @@ const written=p=>p.entries.length>0;
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.length)return d}catch(e){}
   return []}
 const tomb=new Set((()=>{try{return JSON.parse(localStorage.getItem('hkmm-tomb'))||[]}catch(e){return[]}})());
-let syncing=false,stm=null,sess=null;
+let syncing=false,stm=null,sess=null,isAdmin=false;
 try{sess=JSON.parse(localStorage.getItem('hkmm-sess'))}catch(e){}
 function persist(){
   places.forEach(p=>{const {mt,_sig,...rest}=p,sig=JSON.stringify(rest);if(p._sig!==sig){p._sig=sig;p.mt=Date.now()}});
@@ -320,7 +320,7 @@ function openPanel(id,keep){
   const el=document.getElementById('panel');
   el.innerHTML=`<div class="row"><input class="f" value="${esc(p.name)}" onchange="rename('${p.id}',this.value)" style="font-weight:700;font-size:17px">
     <button onclick="toggleBig()" title="放大／縮小（也可以在面板上雙擊）">⤢</button><button onclick="closePanel()">✕</button></div>
-    <div class="row"><span class="yr" style="flex:1">${p.kind?esc(p.kind)+' · ':''}${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</span><button class="sm" onclick="delPlace('${p.id}')">刪除地點</button></div>
+    <div class="row"><span class="yr" style="flex:1">${p.kind?esc(p.kind)+' · ':''}${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</span>${isAdmin?`<button class="sm" onclick="delPlace('${p.id}')">刪除地點（管理者）</button>`:''}</div>
     <h3>這個位置的店鋪時間線</h3>${shopHtml}
     <details><summary style="cursor:pointer;font-size:13px">＋ 新增店鋪</summary>
       <input class="f" id="sn" placeholder="店名">
@@ -362,9 +362,13 @@ function delEntry(id){const p=cur(),e=p.entries.find(x=>x.id===id);tomb.add(id);
   p.entries=p.entries.filter(x=>x.id!==id);save();draw();
   if(e&&e.sid&&!sess)alert('這段已公開的文字仍留在共享模式（沒登入的話無法刪除公開版本）。');
   openPanel(curId,true)}
-function delPlace(id){if(!confirm('刪除整個地點及其所有文字？'))return;const p=places.find(x=>x.id===id);tomb.add(id);places=places.filter(x=>x.id!==id);save();closePanel();draw()}
-
-/* ========= 匯出入（備份用，之後換成雲端資料庫） ========= */
+async function delPlace(id){
+  if(!isAdmin)return alert('只有管理者可以刪除地點');
+  const p=places.find(x=>x.id===id);if(!p)return;
+  if(!confirm('刪除整個地點？\n共享空間裡這個地點的所有公開文字和留言也會一併刪除，所有人都看不到，無法復原。'))return;
+  try{await sbFetch('memories?place_key=eq.'+encodeURIComponent(p.osm||p.id),{method:'DELETE',headers:{Prefer:'return=minimal'}});
+    delete remote[p.osm||p.id]}catch(e){if(!confirm('共享空間的內容刪除失敗（'+String(e.message).slice(0,60)+'）。只刪除你這裡的紀錄嗎？'))return}
+  tomb.add(id);places=places.filter(x=>x.id!==id);save();closePanel();draw()}
 function exportData(){const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(places,null,1)],{type:'application/json'}));
   a.download='hk-memory-map.json';a.click()}
@@ -680,8 +684,9 @@ async function authInit(){
     alert('登入失敗：'+(q.get('error_description')||'').slice(0,80));history.replaceState(null,'',location.pathname+location.search)}
   if(!sess)return;
   try{await ensureToken();if(!sess)return;sess.user=await authUser();saveSess()}catch(e){}
-  updateAcctUI();syncNow()}
-function updateAcctUI(){const b=document.getElementById('acctBtn');if(b)b.textContent='👤 '+(sess?'已登入':'登入')}
+  await checkAdmin();updateAcctUI();syncNow()}
+async function checkAdmin(){try{isAdmin=!!(sess&&await sbFetch('rpc/is_admin',{method:'POST',body:'{}'}))}catch(e){isAdmin=false}}
+function updateAcctUI(){const b=document.getElementById('acctBtn');if(b)b.textContent='👤 '+(sess?(isAdmin?'管理者':'已登入'):'登入')}
 function setSyncStat(t){const el=document.getElementById('syncst');if(el)el.textContent=t}
 function mergeRemote(rd){
   if(!rd||!rd.places)return;(rd.tomb||[]).forEach(t=>tomb.add(t));if(rd.pen&&!authorName())try{localStorage.setItem('hkmm-author',rd.pen)}catch(e){}
@@ -715,7 +720,7 @@ function showAccount(){curId=null;const el=document.getElementById('panel');
   el.classList.add('on')}
 function logout(){if(!confirm('登出？這台設備會停止同步（紀錄會保留）。'))return;
   fetch(authBase()+'/logout',{method:'POST',headers:{apikey:cfg().key,Authorization:'Bearer '+(sess?sess.access_token:'')}}).catch(()=>{});
-  sess=null;saveSess();updateAcctUI();closePanel()}
+  sess=null;isAdmin=false;saveSess();updateAcctUI();closePanel()}
 function toggleBig(){document.getElementById('panel').classList.toggle('big')}
 document.getElementById('panel').addEventListener('dblclick',e=>{if(e.target.closest('button,a,input,select,img,.cm'))return;if(!document.getElementById('et'))return;toggleBig()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()});
